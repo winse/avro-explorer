@@ -9,7 +9,7 @@ import {
   type MetadataResult,
   type RowsFetchParams,
   type RowsFetchResult,
-} from '@winse/data-viewer';
+} from '@winse/data-viewer/core';
 
 export interface AvroBlockIndexEntry {
   index: number;
