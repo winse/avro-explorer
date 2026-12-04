@@ -14,12 +14,16 @@ const sharedConfig = {
 
 async function build() {
   try {
+    const dataViewerDir = process.env.DATA_VIEWER_PATH || path.resolve(__dirname, 'node_modules', '@winse', 'data-viewer');
     const reactAlias = {
+      '@winse/data-viewer/styles': path.join(dataViewerDir, 'src', 'styles', 'index.scss'),
+      '@winse/data-viewer/shell': path.join(dataViewerDir, 'dist', 'shell.js'),
+      '@winse/data-viewer/tabular': path.join(dataViewerDir, 'dist', 'tabular.js'),
+      '@winse/data-viewer': path.join(dataViewerDir, 'dist', 'index.js'),
       react: path.resolve(__dirname, 'node_modules', 'react'),
       'react-dom': path.resolve(__dirname, 'node_modules', 'react-dom'),
     };
 
-    // 构建 VSCode 扩展（CommonJS 格式，用于 Node.js 环境）
     const extensionConfig = {
       ...sharedConfig,
       entryPoints: ['src/extension.ts'],
@@ -31,7 +35,6 @@ async function build() {
       external: ['vscode'],
     };
 
-    // 构建 React WebView（ESM 格式，用于浏览器环境）
     const webviewConfig = {
       ...sharedConfig,
       entryPoints: ['webview/src/main.tsx'],
@@ -58,17 +61,17 @@ async function build() {
     if (watch) {
       const ctxExtension = await esbuild.context(extensionConfig);
       const ctxWebview = await esbuild.context(webviewConfig);
-      console.log('👀 Watching for changes...');
+      console.log('Watching for changes...');
       await Promise.all([ctxExtension.watch(), ctxWebview.watch()]);
     } else {
       await Promise.all([
         esbuild.build(extensionConfig),
         esbuild.build(webviewConfig),
       ]);
-      console.log('✅ Build completed successfully');
+      console.log('Build completed successfully');
     }
   } catch (error) {
-    console.error('❌ Build failed:', error);
+    console.error('Build failed:', error);
     process.exit(1);
   }
 }

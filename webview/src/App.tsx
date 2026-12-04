@@ -4,17 +4,15 @@ import {
   SchemaView,
   ThemedDataViewer,
   useDataViewer,
-} from 'data-viewer';
-import React from 'react';
-
-import 'data-viewer/styles';
-
+} from '@winse/data-viewer';
+import '@winse/data-viewer/styles';
 import 'prismjs/components/prism-json';
 import 'prismjs/themes/prism-tomorrow.css';
+import React from 'react';
+import { ContainerMetadataPanel } from './ContainerMetadataPanel';
 
 const AvroApp: React.FC = () => {
   const data = useDataViewer('Avro');
-  const { schema, records, header, filteredRecords } = data;
 
   return (
     <ThemedDataViewer>
@@ -22,25 +20,45 @@ const AvroApp: React.FC = () => {
         label="Avro"
         data={data}
         schemaPanel={
-          schema && (
+          data.schema && (
             <SchemaView
-              schema={schema}
+              schema={data.schema}
+              enableComplexTypes={true}
               extraInfo={
                 <>
-                  {schema.type && <span>Type: {schema.type}</span>}
-                  {schema.name && <span>Name: {schema.name}</span>}
+                  {data.schema.type && <span>Type: {data.schema.type}</span>}
+                  {data.schema.name && <span>Name: {data.schema.name}</span>}
                 </>
               }
             />
           )
         }
+        metadataPanel={<ContainerMetadataPanel schema={data.schema} metadata={data.metadata} />}
         recordsPanel={
           <DataTable
-            records={records}
-            header={header}
-            filteredRecords={filteredRecords}
-            schema={schema}
+            records={data.records}
+            header={data.header}
+            filteredRecords={data.filteredRecords}
+            schema={data.schema}
             enablePreview={true}
+            mode={data.mode}
+            totalMatched={data.totalMatched}
+            page={data.page}
+            pageSize={data.pageSize}
+            sort={data.sort}
+            filters={data.filters}
+            search={data.search}
+            expression={data.expression}
+            expressionError={data.expressionError}
+            onPageChange={data.setPage}
+            onPageSizeChange={data.setPageSize}
+            onSortChange={data.setSort}
+            onColumnFilterChange={data.setColumnFilter}
+            onSearchChange={data.setSearch}
+            onExpressionChange={data.setExpression}
+            onClearFilters={data.clearFilters}
+            onFetchColumnStats={data.fetchColumnStats}
+            onStreamExport={data.streamExport}
           />
         }
       />

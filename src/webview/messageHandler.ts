@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { AvroEngine } from '../core/AvroEngine';
 
 export interface MessageHandlerContext {
   panel: vscode.WebviewPanel;
@@ -8,275 +9,184 @@ export interface MessageHandlerContext {
 }
 
 export class MessageHandler {
-  public handle(message: any, context: MessageHandlerContext): void {
-    console.log('MessageHandler received:', message.type, message);
-    const { type, data } = message;
+  private engines = new Map<string, AvroEngine>();
 
+  private getOrCreateEngine(filePath: string): AvroEngine {
+    let engine = this.engines.get(filePath);
+    if (!engine) {
+      const config = vscode.workspace.getConfiguration('avro-explorer');
+      engine = new AvroEngine(filePath, {
+        timestampFormat: config.get<string>('timestampFormat', 'YYYY-MM-DD HH:mm:ss.SSS'),
+        dateFormat: config.get<string>('dateFormat', 'YYYY-MM-DD'),
+        pageSize: config.get<number>('pageSize', 100),
+      });
+      this.engines.set(filePath, engine);
+    }
+    return engine;
+  }
+
+  public async disposeEngine(filePath?: string): Promise<void> {
+    if (!filePath) return;
+    const engine = this.engines.get(filePath);
+    if (engine) {
+      await engine.dispose();
+      this.engines.delete(filePath);
+    }
+  }
+
+  public handle(message: any, context: MessageHandlerContext): void {
+    const { type, data } = message;
     switch (type) {
+      case 'rpc.request':
+        this.handleRpcRequest(message, context);
+        break;
+      case 'rpc.cancel':
+        break;
       case 'getData':
         this.handleGetData(context);
         break;
       case 'exportCSV':
-        this.exportToCSV(data, context);
+        this.exportToFile('csv', context);
         break;
       case 'exportJSON':
-        this.exportToJSON(data, context);
+        this.exportToFile('json', context);
         break;
       case 'copyToClipboard':
-        this.copyToClipboard(data, context);
+        vscode.env.clipboard.writeText(String(data ?? ''));
         break;
       case 'showNotification':
-        this.showNotification(message, context);
+        this.showNotification(message);
         break;
       case 'savePreviewPreference':
-        this.savePreviewPreference(message, context);
+        this.savePreviewPreference(message);
         break;
       case 'getPreviewPreference':
         this.getPreviewPreference(context);
         break;
       case 'saveViewModePreference':
-        this.saveViewModePreference(message, context);
+        this.saveViewModePreference(message);
         break;
       case 'getViewModePreference':
         this.getViewModePreference(context);
         break;
       default:
-        console.log('Unknown message type:', type, message);
-    }
-  }
-
-  private savePreviewPreference(message: any, context: MessageHandlerContext): void {
-    const { isOpen, height } = message;
-    const config = vscode.workspace.getConfiguration('avro-explorer');
-
-    if (isOpen !== undefined) {
-      config.update('preference.previewPanelOpen', isOpen, vscode.ConfigurationTarget.Global);
-    }
-    if (height !== undefined) {
-      config.update('preference.previewPanelHeight', height, vscode.ConfigurationTarget.Global);
-    }
-
-    console.log('Preview preference saved:', { isOpen, height });
-  }
-
-  private getPreviewPreference(context: MessageHandlerContext): void {
-    const config = vscode.workspace.getConfiguration('avro-explorer');
-    const isOpen = config.get<boolean>('preference.previewPanelOpen', false);
-    const height = config.get<number>('preference.previewPanelHeight', 25);
-
-    context.panel.webview.postMessage({
-      type: 'previewPreference',
-      isOpen,
-      height,
-    });
-    console.log('Preview preference sent:', { isOpen, height });
-  }
-
-  private saveViewModePreference(message: any, context: MessageHandlerContext): void {
-    const { viewMode } = message;
-    const config = vscode.workspace.getConfiguration('avro-explorer');
-
-    if (viewMode !== undefined) {
-      config.update('preference.viewMode', viewMode, vscode.ConfigurationTarget.Global);
-    }
-
-    console.log('View mode preference saved:', viewMode);
-  }
-
-  private getViewModePreference(context: MessageHandlerContext): void {
-    const config = vscode.workspace.getConfiguration('avro-explorer');
-    const viewMode = config.get<string>('preference.viewMode', 'both');
-
-    context.panel.webview.postMessage({
-      type: 'viewModePreference',
-      viewMode,
-    });
-    console.log('View mode preference sent:', viewMode);
-  }
-
-  private showNotification(message: any, context: MessageHandlerContext): void {
-    const { message: notificationMessage, level } = message;
-    console.log('showNotification called:', notificationMessage, level);
-    switch (level) {
-      case 'error':
-        vscode.window.showErrorMessage(notificationMessage);
         break;
-      case 'warning':
-        vscode.window.showWarningMessage(notificationMessage);
-        break;
-      default:
-        vscode.window.showInformationMessage(notificationMessage);
+    }
+  }
+
+  private async handleRpcRequest(message: any, context: MessageHandlerContext): Promise<void> {
+    const { requestId, method, params } = message;
+    if (!context.filePath) {
+      context.panel.webview.postMessage({
+        type: 'rpc.response',
+        requestId,
+        error: { code: 'NO_FILE', message: 'No Avro file path available.' },
+      });
+      return;
+    }
+    try {
+      const engine = this.getOrCreateEngine(context.filePath);
+      let result: unknown;
+      switch (method) {
+        case 'metadata.get':
+          result = await engine.open();
+          break;
+        case 'rows.fetch':
+          result = await engine.fetchRows(params || { offset: 0, limit: 100 });
+          break;
+        case 'column.stats':
+          result = await engine.getColumnStats(params.column, params);
+          break;
+        case 'export.stream': {
+          const ext = params.format === 'csv' ? 'csv' : params.format === 'jsonl' ? 'jsonl' : 'json';
+          const uri = await vscode.window.showSaveDialog({
+            defaultUri: vscode.Uri.file(`${context.filePath}.${ext}`),
+            filters: { [ext.toUpperCase()]: [ext] },
+          });
+          if (!uri) {
+            result = { rowCount: 0, cancelled: true };
+          } else {
+            const rowCount = await engine.exportToFile(uri.fsPath, params.format, params.scope, params);
+            vscode.window.showInformationMessage(`Exported ${rowCount.toLocaleString()} rows to ${uri.fsPath}`);
+            result = { savedPath: uri.fsPath, rowCount };
+          }
+          break;
+        }
+        default:
+          throw new Error(`Unsupported RPC method: ${method}`);
+      }
+      context.panel.webview.postMessage({ type: 'rpc.response', requestId, result });
+    } catch (error: unknown) {
+      context.panel.webview.postMessage({
+        type: 'rpc.response',
+        requestId,
+        error: { code: 'HOST_ERROR', message: error instanceof Error ? error.message : String(error) },
+      });
     }
   }
 
   private async handleGetData(context: MessageHandlerContext): Promise<void> {
-    if (!context.filePath) {
-      console.log('getData message received, but no file path available');
-      context.panel.webview.postMessage({
-        type: 'error',
-        message: 'No file path available. Please open an Avro file first.',
-      });
-      return;
-    }
-
-    // Check if we have cached data in WebviewManager's dataCache
-    // Since we can't access the cache directly, we rely on the cache being sent
-    // when the panel is created or restored
-    console.log('getData received for:', context.filePath);
-
-    // If no cached data, reload the file
+    if (!context.filePath) return;
     try {
-      const avroProcessor = new (require('./AvroProcessor').AvroProcessor)();
-      const { schema, records } = await avroProcessor.processFile(
-        context.filePath
-      );
-
+      const engine = this.getOrCreateEngine(context.filePath);
+      const meta = await engine.open();
+      const firstPage = await engine.fetchRows({ offset: 0, limit: meta.pageSize ?? 100 });
       context.panel.webview.postMessage({
         type: 'data',
-        schema,
-        records,
-        header: schema.fields?.map((f: any) => f.name) || [],
-        total: records.length,
+        schema: meta.schema,
+        records: firstPage.rows,
+        header: meta.header,
+        total: meta.totalRows,
+        metadata: meta.metadata,
       });
-    } catch (error: any) {
-      console.error('Error loading Avro file:', error);
+    } catch (error: unknown) {
       context.panel.webview.postMessage({
         type: 'error',
-        message: error.message || 'Failed to load Avro file',
+        message: error instanceof Error ? error.message : String(error),
       });
     }
   }
 
-  private async exportToCSV(
-    data: any[],
-    context: MessageHandlerContext
-  ): Promise<void> {
-    try {
-      console.log('Exporting CSV:', data.length, 'records');
-      const csv = this.convertToCSV(data);
-
-      // Show save dialog
-      const defaultUri = vscode.Uri.file('export.csv');
-      const uri = await vscode.window.showSaveDialog({
-        defaultUri,
-        saveLabel: 'Export CSV',
-        filters: {
-          'CSV Files': ['csv'],
-          'All Files': ['*'],
-        },
-      });
-
-      if (!uri) {
-        // User cancelled
-        return;
-      }
-
-      await vscode.workspace.fs.writeFile(uri, Buffer.from(csv));
-      vscode.window.showInformationMessage(
-        `CSV exported successfully to ${uri.fsPath}`
-      );
-
-      context.panel.webview.postMessage({
-        type: 'exportComplete',
-        format: 'CSV',
-        message: 'CSV exported successfully',
-      });
-    } catch (error: any) {
-      console.error('CSV export error:', error);
-      context.panel.webview.postMessage({
-        type: 'exportError',
-        format: 'CSV',
-        message: error.message,
-      });
-    }
+  private async exportToFile(format: 'csv' | 'json', context: MessageHandlerContext): Promise<void> {
+    if (!context.filePath) return;
+    const uri = await vscode.window.showSaveDialog({ filters: { [format.toUpperCase()]: [format] } });
+    if (!uri) return;
+    const engine = this.getOrCreateEngine(context.filePath);
+    const count = await engine.exportToFile(uri.fsPath, format, 'all');
+    vscode.window.showInformationMessage(`Exported ${count} rows to ${uri.fsPath}`);
   }
 
-  private async exportToJSON(
-    data: any[],
-    context: MessageHandlerContext
-  ): Promise<void> {
-    try {
-      console.log('Exporting JSON:', data.length, 'records');
-      const json = JSON.stringify(data, null, 2);
-
-      // Show save dialog
-      const defaultUri = vscode.Uri.file('export.json');
-      const uri = await vscode.window.showSaveDialog({
-        defaultUri,
-        saveLabel: 'Export JSON',
-        filters: {
-          'JSON Files': ['json'],
-          'All Files': ['*'],
-        },
-      });
-
-      if (!uri) {
-        // User cancelled
-        return;
-      }
-
-      await vscode.workspace.fs.writeFile(uri, Buffer.from(json));
-      vscode.window.showInformationMessage(
-        `JSON exported successfully to ${uri.fsPath}`
-      );
-
-      context.panel.webview.postMessage({
-        type: 'exportComplete',
-        format: 'JSON',
-        message: 'JSON exported successfully',
-      });
-    } catch (error: any) {
-      console.error('JSON export error:', error);
-      context.panel.webview.postMessage({
-        type: 'exportError',
-        format: 'JSON',
-        message: error.message,
-      });
-    }
+  private savePreviewPreference(message: any): void {
+    const config = vscode.workspace.getConfiguration('avro-explorer');
+    if (message.isOpen !== undefined) config.update('preference.previewPanelOpen', message.isOpen, vscode.ConfigurationTarget.Global);
+    if (message.height !== undefined) config.update('preference.previewPanelHeight', message.height, vscode.ConfigurationTarget.Global);
   }
 
-  private async copyToClipboard(
-    data: string,
-    context: MessageHandlerContext
-  ): Promise<void> {
-    try {
-      await vscode.env.clipboard.writeText(data);
-      context.panel.webview.postMessage({
-        type: 'copyComplete',
-        message: 'Copied to clipboard',
-      });
-    } catch (error: any) {
-      context.panel.webview.postMessage({
-        type: 'copyError',
-        message: error.message,
-      });
-    }
+  private getPreviewPreference(context: MessageHandlerContext): void {
+    const config = vscode.workspace.getConfiguration('avro-explorer');
+    context.panel.webview.postMessage({
+      type: 'previewPreference',
+      isOpen: config.get<boolean>('preference.previewPanelOpen', false),
+      height: config.get<number>('preference.previewPanelHeight', 25),
+    });
   }
 
-  private convertToCSV(data: any[]): string {
-    if (!data || data.length === 0) return '';
+  private saveViewModePreference(message: any): void {
+    const config = vscode.workspace.getConfiguration('avro-explorer');
+    if (message.viewMode !== undefined) config.update('preference.viewMode', message.viewMode, vscode.ConfigurationTarget.Global);
+  }
 
-    const headers = Object.keys(data[0]);
-    const csvRows = [
-      headers.join(','),
-      ...data.map((row) =>
-        headers
-          .map((fieldName) => {
-            const value = row[fieldName];
-            const stringValue = String(value ?? '');
-            if (
-              stringValue.includes(',') ||
-              stringValue.includes('"') ||
-              stringValue.includes('\n')
-            ) {
-              return `"${stringValue.replace(/"/g, '""')}"`;
-            }
-            return stringValue;
-          })
-          .join(',')
-      ),
-    ];
+  private getViewModePreference(context: MessageHandlerContext): void {
+    const config = vscode.workspace.getConfiguration('avro-explorer');
+    context.panel.webview.postMessage({
+      type: 'viewModePreference',
+      viewMode: config.get<string>('preference.viewMode', 'both'),
+    });
+  }
 
-    return csvRows.join('\n');
+  private showNotification(message: any): void {
+    if (message.level === 'error') vscode.window.showErrorMessage(message.message);
+    else if (message.level === 'warning') vscode.window.showWarningMessage(message.message);
+    else vscode.window.showInformationMessage(message.message);
   }
 }
