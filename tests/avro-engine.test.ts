@@ -80,6 +80,23 @@ describe('AvroEngine v1.0 (OCF Block Index, Lazy Read, Logical Types, Codegen)',
       expression: 'id <= 100 && status == "OK"',
     });
     expect(count).toBe(80);
+
+    // Streaming export with Sparse Edit Overlay
+    const overlayOutPath = path.join(tmpDir, 'export_overlay.jsonl');
+    await engine.exportToFile(
+      overlayOutPath,
+      'jsonl',
+      'filtered',
+      { expression: 'id <= 5' },
+      { 1: { status: 'AVRO_STAGED_EDIT' } },
+    );
+    const overlayLines = fs
+      .readFileSync(overlayOutPath, 'utf-8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+    expect(overlayLines[1].status).toBe('AVRO_STAGED_EDIT');
+
     await engine.dispose();
   });
 

@@ -9,6 +9,8 @@ import {
   type MetadataResult,
   type RowsFetchParams,
   type RowsFetchResult,
+  type SerializedEditOverlay,
+  mergeRowsWithOverlay,
 } from '@winse/data-viewer/core';
 
 export interface AvroBlockIndexEntry {
@@ -508,6 +510,7 @@ export class AvroEngine {
     format: 'csv' | 'json' | 'jsonl',
     scope: 'filtered' | 'all',
     query?: Omit<RowsFetchParams, 'offset' | 'limit'>,
+    overlay?: SerializedEditOverlay,
   ): Promise<number> {
     if (!this.meta) await this.open();
     const meta = this.meta!;
@@ -527,7 +530,8 @@ export class AvroEngine {
     while (offset < meta.totalRows) {
       const batch = await this.fetchRows({ offset, limit: chunkSize, ...effectiveQuery });
       if (batch.rows.length === 0) break;
-      for (const row of batch.rows) {
+      const mergedBatchRows = mergeRowsWithOverlay(batch.rows, overlay, offset);
+      for (const row of mergedBatchRows) {
         if (format === 'csv') out.write(`${this.columns.map((c) => escCsv(row[c])).join(',')}\n`);
         else if (format === 'jsonl') out.write(`${JSON.stringify(row)}\n`);
         else out.write(`${written > 0 ? ',\n' : ''}  ${JSON.stringify(row)}`);

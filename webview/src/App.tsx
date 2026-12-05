@@ -50,6 +50,11 @@ const AvroApp: React.FC = () => {
             search={data.search}
             expression={data.expression}
             expressionError={data.expressionError}
+            pinnedCount={data.pinnedCount}
+            stagingEditMode={data.stagingEditMode}
+            editOverlay={data.editOverlay}
+            modifiedCellCount={data.modifiedCellCount}
+            rpcClient={data.rpcClient}
             onPageChange={data.setPage}
             onPageSizeChange={data.setPageSize}
             onSortChange={data.setSort}
@@ -57,6 +62,15 @@ const AvroApp: React.FC = () => {
             onSearchChange={data.setSearch}
             onExpressionChange={data.setExpression}
             onClearFilters={data.clearFilters}
+            onPinnedCountChange={data.setPinnedCount}
+            onStagingEditModeChange={data.setStagingEditMode}
+            onApplyStagedPatches={data.applyStagedPatches}
+            onResetStagedEdits={data.resetStagedEdits}
+            onUndo={data.undo}
+            onRedo={data.redo}
+            onNotifyToast={data.notifyToast}
+            onCopyToClipboard={data.copyToHostClipboard}
+            onReadFromClipboard={data.readFromHostClipboard}
             onFetchColumnStats={data.fetchColumnStats}
             onStreamExport={data.streamExport}
           />
